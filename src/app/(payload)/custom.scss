@@ -1,0 +1,14 @@
+/* Veritas Imperium admin theme — gold accents on Payload's dark theme */
+:root {
+  --theme-success-500: #c8a35b;
+}
+html[data-theme='dark'] {
+  --theme-bg: #090c11;
+  --theme-elevation-0: #090c11;
+  --theme-elevation-50: #0f141c;
+  --theme-elevation-100: #151c26;
+}
+.btn--style-primary {
+  background-color: #c8a35b !important;
+  color: #17120a !important;
+}

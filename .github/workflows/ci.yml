@@ -1,0 +1,89 @@
+# Continuous Integration
+# Runs on every pull request and every push. Also called by release.yml
+# so nothing is released without passing these checks.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches-ignore: [main] # main is covered by release.yml, which calls this workflow
+    paths-ignore: ['deploy/komodo/compose.yaml', '**/*.md']
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Lint, typecheck & build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NEXT_TELEMETRY_DISABLED: 1
+      PAYLOAD_SECRET: ci-only-placeholder-secret
+      DATABASE_URL: file:/tmp/ci.db
+      NEXT_PUBLIC_SERVER_URL: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Check generated Payload types are up to date
+        run: |
+          npm run generate:types
+          git diff --exit-code -- src/backend/payload-types.ts \
+            || (echo "::error::payload-types.ts is out of date. Run 'npm run generate:types' and commit." && exit 1)
+
+      - name: Production build
+        run: npm run build
+
+      - name: Smoke test (fresh database, migrations, key pages)
+        env:
+          DATABASE_URL: file:/tmp/smoke/prod.db
+          MEDIA_DIR: /tmp/smoke/media
+          PORT: 3000
+        run: |
+          mkdir -p /tmp/smoke
+          npm run start > /tmp/smoke/server.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -fsS http://localhost:3000/healthz > /dev/null 2>&1 && break
+            sleep 2
+          done
+          for path in /healthz / /infrastructure /ai-automation /projects /contact /admin /api/services; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:3000$path")
+            echo "$path -> $code"
+            [ "$code" = "200" ] || { echo "::error::$path returned $code"; cat /tmp/smoke/server.log; exit 1; }
+          done
+
+  docker:
+    name: Docker build check
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # On main, release.yml builds and pushes the real image instead.
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build image (not pushed)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

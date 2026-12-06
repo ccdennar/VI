@@ -1,0 +1,157 @@
+# Release pipeline
+#
+#   push to main ─► CI checks ─► build & push image to GHCR ─► GitOps promote
+#                                                               (commit new image tag
+#                                                                to deploy/komodo/compose.yaml)
+#
+# Komodo watches the repository (GitHub webhook). When the promote commit lands,
+# Komodo pulls the new image from GHCR and redeploys the stack.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths-ignore: ['deploy/komodo/compose.yaml', '**/*.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false # never cancel a release half-way
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
+  image:
+    name: Build & push image (GHCR)
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    outputs:
+      image: ${{ steps.vars.outputs.image }}
+      tag: ${{ steps.vars.outputs.tag }}
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute image name and tag
+        id: vars
+        run: |
+          echo "image=${REGISTRY}/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          echo "tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image metadata (tags & labels)
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.vars.outputs.image }}
+          tags: |
+            type=sha,prefix=sha-,format=short
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+          labels: |
+            org.opencontainers.image.title=Veritas Imperium
+            org.opencontainers.image.description=Veritas Imperium website (Next.js + Payload CMS)
+
+      - name: Build and push
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: APP_VERSION=${{ steps.vars.outputs.tag }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: true
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ${{ steps.vars.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+  promote:
+    name: Promote to production (GitOps)
+    needs: image
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Add required reviewers to the "production" environment in
+    # Settings → Environments to require a manual approval before each deploy.
+    environment: production
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Pin new image in deploy/komodo/compose.yaml
+        env:
+          IMAGE: ${{ needs.image.outputs.image }}
+          TAG: ${{ needs.image.outputs.tag }}
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          # Pin by tag AND digest: human-readable, and immutable.
+          NEW="${IMAGE}:${TAG}@${DIGEST}"
+          sed -i -E "s#^(\s*image:\s*)ghcr\.io/[^[:space:]]+(\s*\#.*)?\$#\1${NEW}\2#" deploy/komodo/compose.yaml
+          grep -n "image:" deploy/komodo/compose.yaml
+          grep -q "${TAG}@${DIGEST}" deploy/komodo/compose.yaml || { echo "::error::image line not updated"; exit 1; }
+
+      - name: Commit and push
+        env:
+          TAG: ${{ needs.image.outputs.tag }}
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet; then
+            echo "Image already pinned; nothing to promote."
+            exit 0
+          fi
+          git add deploy/komodo/compose.yaml
+          git commit -m "deploy: promote ${TAG} to production"
+          for attempt in 1 2 3; do
+            git push origin HEAD:main && exit 0
+            echo "Push rejected (attempt $attempt); rebasing on latest main…"
+            git pull --rebase origin main
+          done
+          echo "::error::Could not push the promote commit"; exit 1
+
+      - name: Summary
+        env:
+          IMAGE: ${{ needs.image.outputs.image }}
+          TAG: ${{ needs.image.outputs.tag }}
+        run: |
+          {
+            echo "### Promoted \`${TAG}\` to production"
+            echo ""
+            echo "- Image: \`${IMAGE}:${TAG}\`"
+            echo "- Komodo will redeploy the stack when it receives the GitHub webhook."
+            echo "- Roll back: revert the \"deploy: promote\" commit on main."
+          } >> "$GITHUB_STEP_SUMMARY"

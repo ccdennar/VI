@@ -1,0 +1,40 @@
+# ─────────────────────────────────────────────────────────────────────────
+# OPTIONAL — Komodo "Resource Sync" (configuration as code)
+#
+# This file declares the Veritas Imperium stack so Komodo's own configuration
+# also lives in Git. Create a Resource Sync in Komodo that points at this repo
+# with resource path "deploy/komodo/resources.toml".
+#
+# You can skip this and create the Stack in the Komodo UI instead — the
+# step-by-step guide in deploy/komodo/README.md covers both ways.
+#
+# Replace YOUR_GITHUB_USERNAME and the server name before use.
+# Secrets are referenced as Komodo variables ([[NAME]]) — create them in
+# Komodo → Settings → Variables (mark them secret). Never put real secrets here.
+# ─────────────────────────────────────────────────────────────────────────
+
+[[stack]]
+name = "veritas-imperium"
+description = "Veritas Imperium website — Next.js + Payload CMS (production)"
+tags = ["production", "website"]
+
+[stack.config]
+server = "production"                       # the Server name you gave this VPS in Komodo
+git_provider = "github.com"
+git_account = "YOUR_GITHUB_USERNAME"        # Git account added in Komodo (for a private repo)
+repo = "YOUR_GITHUB_USERNAME/veritas-imperium"
+branch = "main"
+run_directory = "deploy/komodo"
+file_paths = ["compose.yaml"]
+environment = """
+PAYLOAD_SECRET = [[VERITAS_PAYLOAD_SECRET]]
+NEXT_PUBLIC_SERVER_URL = https://veritasimperium.com
+TZ = America/Edmonton
+BACKUP_HOUR = 3
+BACKUP_RETENTION_DAYS = 14
+BACKUP_PATH = /var/backups/veritas-imperium
+# Optional email notifications for new inquiries:
+# SMTP_HOST = smtp.example.com
+# SMTP_USER = [[VERITAS_SMTP_USER]]
+# SMTP_PASS = [[VERITAS_SMTP_PASS]]
+"""

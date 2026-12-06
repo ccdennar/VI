@@ -1,0 +1,24 @@
+# Run the production image locally, built from source.
+# For the real server, use the Komodo GitOps setup in deploy/komodo/ (see deploy/komodo/README.md).
+#
+#   cp .env.example .env   # set PAYLOAD_SECRET
+#   docker compose up -d --build
+#   open http://localhost:3000
+services:
+  web:
+    build: .
+    container_name: veritas-imperium-local
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: file:/app/data/veritas.db
+      MEDIA_DIR: /app/media
+    ports:
+      - '127.0.0.1:3000:3000'
+    volumes:
+      - veritas_data:/app/data
+      - veritas_media:/app/media
+
+volumes:
+  veritas_data:
+  veritas_media:
