@@ -1,7 +1,7 @@
 # Veritas Imperium — production image (Next.js standalone + Payload CMS)
 # Built and pushed to GitHub Container Registry by .github/workflows/release.yml
 
-FROM node:22-alpine AS base
+FROM node:25-alpine AS base
 RUN apk add --no-cache libc6-compat
 
 # ── Dependencies ──────────────────────────────────────────────────────────
