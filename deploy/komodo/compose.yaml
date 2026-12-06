@@ -14,7 +14,7 @@ name: veritas-imperium
 
 services:
   web:
-    image: ghcr.io/your-github-username/veritas-imperium:latest # pinned automatically by CI
+    image: ghcr.io/ccdennar/vi:sha-c15d687@sha256:ecd1d2edb488fb166d8a2e20341aab923e5a27c77d50b4019daba1fa564f3b59 # pinned automatically by CI
     container_name: veritas-imperium
     restart: unless-stopped
     environment:
