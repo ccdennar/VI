@@ -28,7 +28,7 @@ jobs:
       DATABASE_URL: file:/tmp/ci.db
       NEXT_PUBLIC_SERVER_URL: http://localhost:3000
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v4
         with:
@@ -78,7 +78,7 @@ jobs:
     # On main, release.yml builds and pushes the real image instead.
     if: github.event_name == 'pull_request'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v3
       - name: Build image (not pushed)
         uses: docker/build-push-action@v6
